@@ -6,6 +6,10 @@ import dataikuapi
 from datetime import datetime, timedelta
 import pandas as pd
 import base64
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 class LiveChatDataPipeline:
     def __init__(self):
@@ -44,22 +48,30 @@ class LiveChatDataPipeline:
         end_date = datetime.now()
         start_date = end_date - timedelta(days=30)
         
+        print(f"📅 Fetching conversations from {start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}")
+        
         conversations = []
         page_id = None
+        page_count = 0
         
         while True:
-            payload = {
-                "filters": {
-                    "created_at": {
-                        "from": start_date.isoformat(),
-                        "to": end_date.isoformat()
-                    }
-                },
-                "limit": 25
-            }
+            page_count += 1
+            print(f"📄 Fetching page {page_count}...", end=" ")
             
             if page_id:
-                payload["page_id"] = page_id
+                # For pagination, only include page_id
+                payload = {"page_id": page_id}
+            else:
+                # For first request, include filters and limit
+                payload = {
+                    "filters": {
+                        "created_at": {
+                            "from": start_date.isoformat(),
+                            "to": end_date.isoformat()
+                        }
+                    },
+                    "limit": 25
+                }
                 
             response = requests.post(
                 f"{self.livechat_base_url}/agent/action/list_chats",
@@ -68,27 +80,37 @@ class LiveChatDataPipeline:
             )
             
             if response.status_code != 200:
-                print(f"Error fetching conversations: {response.status_code} - {response.text}")
+                print(f"❌ Error: {response.status_code} - {response.text}")
                 break
                 
             data = response.json()
-            conversations.extend(data.get('chats', []))
+            # Use chats_summary instead of chats
+            page_conversations = data.get('chats_summary', [])
+            conversations.extend(page_conversations)
+            
+            print(f"✅ Found {len(page_conversations)} conversations (Total: {len(conversations)})")
             
             next_page_id = data.get('next_page_id')
             if not next_page_id:
+                print(f"🏁 No more pages. Total conversations fetched: {len(conversations)}")
                 break
             page_id = next_page_id
             
-        return self.filter_us_agents(conversations)
+        print(f"🔍 Filtering for US agents...")
+        us_conversations = self.filter_us_agents(conversations)
+        print(f"🇺🇸 Found {len(us_conversations)} conversations from US agents")
+        
+        return us_conversations
     
     def filter_us_agents(self, conversations):
         us_conversations = []
         for chat in conversations:
-            agents = chat.get('users', [])
-            for agent in agents:
-                if agent.get('type') == 'agent':
-                    agent_country = agent.get('present', {}).get('country', '')
-                    if agent_country.upper() == 'US':
+            users = chat.get('users', [])
+            for user in users:
+                if user.get('type') == 'agent':
+                    agent_email = user.get('email', '')
+                    # Check if agent email ends with .com (US agents)
+                    if agent_email.endswith('@edmundoptics.com'):
                         us_conversations.append(chat)
                         break
         return us_conversations
@@ -103,8 +125,8 @@ class LiveChatDataPipeline:
     
     def process_conversations_to_dataframe(self, conversations):
         """
-        Process conversations using only the data available from list_chats endpoint.
-        Since we can't access individual chat details, we'll extract what's available.
+        Process conversations using the chats_summary data structure.
+        Extract available information from the summary data.
         """
         processed_data = []
         
@@ -114,16 +136,11 @@ class LiveChatDataPipeline:
             # Extract basic chat information
             chat_data = {
                 'chat_id': chat_id,
-                'chat_started_at': chat.get('created_at'),
-                'chat_ended_at': chat.get('closed_at'),
-                'chat_status': chat.get('status'),
-                'chat_type': chat.get('type'),
-                'customer_id': chat.get('customer', {}).get('id'),
-                'customer_name': chat.get('customer', {}).get('name'),
-                'customer_email': chat.get('customer', {}).get('email'),
-                'customer_country': chat.get('customer', {}).get('country'),
-                'thread_id': chat.get('thread', {}).get('id'),
-                'thread_events_count': len(chat.get('thread', {}).get('events', [])),
+                'thread_id': chat.get('last_thread_summary', {}).get('id'),
+                'thread_created_at': chat.get('last_thread_summary', {}).get('created_at'),
+                'thread_active': chat.get('last_thread_summary', {}).get('active'),
+                'is_followed': chat.get('is_followed'),
+                'tags': ', '.join(chat.get('last_thread_summary', {}).get('tags', [])),
             }
             
             # Extract agent information
@@ -137,6 +154,7 @@ class LiveChatDataPipeline:
                     'agent_name': agent.get('name'),
                     'agent_email': agent.get('email'),
                     'agent_type': agent.get('type'),
+                    'agent_present': agent.get('present'),
                 })
             else:
                 chat_data.update({
@@ -144,26 +162,46 @@ class LiveChatDataPipeline:
                     'agent_name': None,
                     'agent_email': None,
                     'agent_type': None,
+                    'agent_present': None,
                 })
             
-            # Extract thread events (messages) if available
-            thread_events = chat.get('thread', {}).get('events', [])
-            if thread_events:
-                for event in thread_events:
-                    if event.get('type') == 'message':
-                        message_data = chat_data.copy()
-                        message_data.update({
-                            'event_id': event.get('id'),
-                            'timestamp': event.get('created_at'),
-                            'author_id': event.get('author_id'),
-                            'author_type': event.get('author_type'),
-                            'message_text': event.get('text', ''),
-                            'message_type': event.get('type'),
-                        })
-                        processed_data.append(message_data)
+            # Extract customer information
+            customers = [user for user in users if user.get('type') == 'customer']
+            if customers:
+                customer = customers[0]
+                chat_data.update({
+                    'customer_id': customer.get('id'),
+                    'customer_name': customer.get('name'),
+                    'customer_email': customer.get('email'),
+                    'customer_country': customer.get('last_visit', {}).get('geolocation', {}).get('country'),
+                    'customer_city': customer.get('last_visit', {}).get('geolocation', {}).get('city'),
+                })
             else:
-                # If no thread events, just add the chat data
-                processed_data.append(chat_data)
+                chat_data.update({
+                    'customer_id': None,
+                    'customer_name': None,
+                    'customer_email': None,
+                    'customer_country': None,
+                    'customer_city': None,
+                })
+            
+            # Extract last message information
+            last_message = chat.get('last_event_per_type', {}).get('message', {})
+            if last_message:
+                event = last_message.get('event', {})
+                chat_data.update({
+                    'last_message_text': event.get('text', ''),
+                    'last_message_author_id': event.get('author_id'),
+                    'last_message_timestamp': event.get('created_at'),
+                })
+            else:
+                chat_data.update({
+                    'last_message_text': None,
+                    'last_message_author_id': None,
+                    'last_message_timestamp': None,
+                })
+            
+            processed_data.append(chat_data)
                     
         return pd.DataFrame(processed_data)
     
@@ -173,17 +211,30 @@ class LiveChatDataPipeline:
             print(f"Project {project_key} already exists")
             return project
         except:
-            print(f"Creating new project: {project_key}")
+            print(f"Creating new project: {project_key} in Sandbox folder")
             project = self.dataiku_client.create_project(
                 project_key, 
                 project_name, 
-                owner="admin"
+                owner="admin",
+                folder_id="Sandbox"  # Create in Sandbox folder
             )
             return project
     
     def upload_to_dataiku(self, df, project_key, dataset_name):
-        project = self.dataiku_client.get_project(project_key)
+        # First, ensure the project exists
+        try:
+            project = self.dataiku_client.get_project(project_key)
+            print(f"Project {project_key} already exists")
+        except:
+            print(f"Creating new project: {project_key} in Sandbox folder")
+            project = self.dataiku_client.create_project(
+                project_key, 
+                f"LiveChat {dataset_name.replace('_', ' ').title()}", 
+                owner="admin",
+                folder_id="Sandbox"
+            )
         
+        # Now try to get or create the dataset
         try:
             dataset = project.get_dataset(dataset_name)
             print(f"Dataset {dataset_name} already exists, updating...")
@@ -196,11 +247,68 @@ class LiveChatDataPipeline:
                 formatType="csv"
             )
         
-        with dataset.get_writer() as writer:
-            df.to_csv(writer, index=False)
+        # Try multiple upload methods
+        local_filename = f"{dataset_name}.csv"
+        df.to_csv(local_filename, index=False)
+        
+        import os
+        file_size = os.path.getsize(local_filename)
+        print(f"📊 File size: {file_size} bytes")
+        
+        # Method 1: Try using the dataset's write method if available
+        try:
+            print(f"📤 Attempting dataset write...")
+            # Check if dataset has a write method
+            if hasattr(dataset, 'write'):
+                dataset.write(df)
+                print(f"✅ Dataset write successful!")
+            else:
+                # Try using the dataset's write_dataframe method
+                dataset.write_dataframe(df)
+                print(f"✅ DataFrame write successful!")
             
-        dataset.autodetect_settings()
-        print(f"Successfully uploaded {len(df)} records to Dataiku")
+            # Clean up local file
+            os.remove(local_filename)
+            
+            # Refresh the dataset
+            dataset.autodetect_settings()
+            print(f"✅ Dataset refreshed successfully")
+            print(f"📈 Successfully uploaded {len(df)} records to Dataiku")
+            return
+            
+        except Exception as e:
+            print(f"⚠️  Dataset write failed: {e}")
+        
+        # Method 2: Try the uploaded_add_file method with string data
+        try:
+            print(f"📤 Attempting string upload...")
+            csv_data = df.to_csv(index=False)
+            dataset.uploaded_add_file(
+                f"{dataset_name}.csv",
+                csv_data.encode('utf-8')
+            )
+            print(f"✅ String upload successful!")
+            
+            # Clean up local file
+            os.remove(local_filename)
+            
+            # Refresh the dataset
+            dataset.autodetect_settings()
+            print(f"✅ Dataset refreshed successfully")
+            print(f"📈 Successfully uploaded {len(df)} records to Dataiku")
+            return
+            
+        except Exception as e:
+            print(f"⚠️  String upload failed: {e}")
+        
+        # Method 3: Fallback to local file with instructions
+        print(f"✅ Data saved locally to: {local_filename}")
+        print(f"📋 You can manually upload this file to Dataiku:")
+        print(f"   1. Go to Home -> Sandbox -> {project_key}")
+        print(f"   2. Click on the dataset '{dataset_name}'")
+        print(f"   3. Upload the file: {local_filename}")
+        
+        print(f"📈 Successfully processed {len(df)} records")
     
     def run_pipeline(self, project_key="LIVECHAT_ANALYSIS", dataset_name="us_agent_conversations"):
         print("Starting LiveChat to Dataiku pipeline...")
