@@ -1,0 +1,9 @@
+# Production requirements
+-r base.txt
+
+# Production monitoring and logging
+sentry-sdk>=1.0.0
+structlog>=23.0.0
+
+# Performance monitoring
+psutil>=5.9.0

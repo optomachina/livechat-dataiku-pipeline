@@ -1,119 +1,206 @@
 # LiveChat to Dataiku Pipeline
 
-This project provides a Python pipeline to extract LiveChat conversations from US agents over the last month and import them into a new Dataiku project.
+A professional-grade data pipeline for extracting conversation data from LiveChat API and loading it into Dataiku DSS for analysis. Supports multiple deployment methods and environments with comprehensive configuration management.
 
-## Prerequisites
+## 🚀 Quick Start
 
-- LiveChat API access token and organization ID
-- Dataiku instance with API access
-- AWS Lambda (optional, for scheduled execution)
-- Python 3.8+
-
-## Setup
-
-1. **Clone the repository:**
-   ```bash
-   git clone <your-repo-url>
-   cd livechat-dataiku-pipeline
-   ```
-
-2. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. **Configure environment variables:**
-   ```bash
-   cp .env.example .env
-   # Edit .env with your actual credentials
-   ```
-
-4. **Set environment variables:**
-   ```bash
-   export LIVECHAT_ACCESS_TOKEN="your_token"
-   export LIVECHAT_ORG_ID="your_org_id"
-   export DKU_DSS_URL="https://your-dataiku-instance.com"
-   export DKU_API_KEY="your_api_key"
-   ```
-
-## Usage
-
-### Run Locally
 ```bash
-python livechat_to_dataiku.py
+# Clone and setup
+git clone <repository-url>
+cd livechat-dataiku-pipeline
+
+# Create virtual environment
+python3 -m venv venv
+source venv/bin/activate  # On Windows: venv\Scripts\activate
+
+# Install development dependencies  
+pip install -r requirements/dev.txt
+
+# Configure environment
+cp .env.example .env
+# Edit .env with your credentials
+
+# Run locally
+python deployments/local/run_pipeline.py --environment dev
 ```
 
-### Deploy to AWS Lambda
+## 📁 Project Structure
 
-1. **Create deployment package:**
-   ```bash
-   pip install -r requirements.txt -t .
-   zip -r lambda-deployment.zip .
-   ```
+```
+livechat-dataiku-pipeline/
+├── src/livechat_dataiku/          # Main package
+│   ├── pipeline.py                # Core pipeline logic
+│   ├── config/                    # Configuration management
+│   │   ├── settings.py            # Base configuration
+│   │   └── environments/          # Environment-specific configs
+│   └── utils/                     # Utility functions
+├── deployments/                   # Deployment configurations
+│   ├── aws-lambda/               # AWS Lambda deployment
+│   └── local/                    # Local execution scripts
+├── tests/                        # Test suite
+│   ├── unit/                     # Unit tests
+│   └── integration/              # Integration tests
+├── data/                         # Data storage
+│   ├── samples/                  # Sample data files
+│   └── outputs/                  # Pipeline outputs
+├── docs/                         # Documentation
+├── dashboards/                   # Analytics dashboards
+├── scripts/                      # Utility scripts
+└── requirements/                 # Environment-specific requirements
+```
 
-2. **Create Lambda function:**
-   - Runtime: Python 3.8+
-   - Handler: lambda_function.lambda_handler
-   - Upload the zip file
-   - Set environment variables in Lambda configuration
+## ⚙️ Configuration
 
-3. **Set up scheduled execution:**
-   - Use EventBridge to trigger monthly
-   - Example payload:
-     ```json
-     {
-       "project_key": "LIVECHAT_ANALYSIS",
-       "dataset_name": "us_agent_conversations"
-     }
-     ```
+The pipeline supports environment-specific configurations:
 
-## Features
+- **dev**: Development with debug logging and smaller batches
+- **prod**: Production optimized with monitoring
+- **lambda**: AWS Lambda optimized settings
 
-- Fetches LiveChat conversations from the last 30 days
-- Filters for US-based agents only
-- Processes chat messages and metadata
-- Creates/updates Dataiku projects and datasets automatically
-- Handles pagination for large datasets
-- Error handling and logging
+### Required Environment Variables
 
-## Data Schema
+```bash
+# LiveChat Configuration
+LIVECHAT_ACCESS_TOKEN=your_access_token
+LIVECHAT_ORG_ID=your_org_id
+LIVECHAT_ACCOUNT_ID=your_account_id
+LIVECHAT_BASE64_TOKEN=your_base64_token
 
-The pipeline extracts the following fields:
-- `chat_id`: Unique chat identifier
-- `thread_id`: Thread identifier
-- `timestamp`: Message timestamp
-- `author_id`: Message author ID
-- `author_type`: Agent or customer
-- `message_text`: Message content
-- `message_type`: Type of message
-- `chat_started_at`: Chat start time
-- `chat_ended_at`: Chat end time
-- `customer_id`: Customer identifier
-- `customer_name`: Customer name
-- `customer_email`: Customer email
+# Dataiku Configuration
+DKU_DSS_URL=https://your-dataiku-instance.com
+DKU_API_KEY=your_dataiku_api_key
 
-## API Rate Limits
+# Environment
+ENVIRONMENT=dev  # dev/prod/lambda
+```
 
-- LiveChat: 25 chats per request, pagination supported
-- Dataiku: Standard API limits apply
+## 🚢 Deployment Options
 
-## Authentication
+### Local Development
 
-This pipeline uses **Basic Authentication** with LiveChat API v3.5. The following endpoints are confirmed working:
+```bash
+cd deployments/local
+python run_pipeline.py --environment dev --log-level DEBUG
+```
 
-- ✅ `POST /agent/action/list_chats` - Lists chat conversations with filters
-- ❌ Most other endpoints require additional permissions (RBAC access denied)
+### Production Server
 
-### Required Environment Variables:
-- `LIVECHAT_ACCESS_TOKEN` - Your LiveChat API token
-- `LIVECHAT_ORG_ID` - Your LiveChat organization ID  
-- `LIVECHAT_ACCOUNT_ID` - Your LiveChat account ID (same as org ID)
-- `LIVECHAT_BASE64_TOKEN` - Pre-encoded Basic Auth token
+```bash
+python run_pipeline.py --environment prod \
+  --project-key LIVECHAT_ANALYSIS \
+  --dataset-name production_conversations
+```
 
-## Troubleshooting
+### AWS Lambda
 
-1. **Authentication errors:** Verify API keys and permissions
-2. **No data found:** Check date range and agent location filters
-3. **Dataiku upload fails:** Ensure project permissions and connection settings
-4. **API access issues:** This implementation only works with `POST /agent/action/list_chats` endpoint
-5. **RBAC errors:** Most LiveChat API endpoints require additional permissions not included in this token
+```bash
+cd deployments/aws-lambda
+./deploy.sh
+```
+
+For detailed deployment instructions, see [docs/deployment_guide.md](docs/deployment_guide.md).
+
+## 📊 Analytics Dashboards
+
+The project includes pre-built analytics dashboards:
+
+```bash
+cd dashboards
+python generate_dashboard.py
+```
+
+Generates:
+- **KPI Dashboard**: Key performance indicators
+- **Agent Performance**: Individual and team metrics
+- **Time Analysis**: Volume patterns and peak hours
+- **Geographic Analysis**: Customer distribution
+- **Manager Insights**: Executive summary
+
+## 🧪 Testing
+
+```bash
+# Run unit tests
+python -m pytest tests/unit/ -v
+
+# Run integration tests
+python -m pytest tests/integration/ -v
+
+# Run with coverage
+python -m pytest --cov=src/livechat_dataiku tests/
+```
+
+## 📚 Documentation
+
+- **[API Documentation](docs/api_documentation.md)** - Detailed API reference
+- **[Deployment Guide](docs/deployment_guide.md)** - Step-by-step deployment
+- **[Configuration Guide](docs/configuration.md)** - Environment setup
+
+## 🛠️ Development
+
+```bash
+# Install development dependencies
+pip install -r requirements/dev.txt
+
+# Code formatting
+black src/ tests/
+
+# Linting
+flake8 src/ tests/
+
+# Type checking
+mypy src/
+```
+
+## 📈 Features
+
+### Data Pipeline
+- Automated data extraction from LiveChat API
+- Configurable batch processing
+- Error handling and retry logic
+- Comprehensive logging
+
+### Multi-Environment Support
+- Development, production, and Lambda configurations
+- Environment-specific optimizations
+- Flexible deployment options
+
+### Monitoring & Analytics
+- Built-in performance monitoring
+- Pre-built analytics dashboards
+- Detailed execution metrics
+
+## 🔧 API Compatibility
+
+**Supported LiveChat API v3.5 endpoints:**
+- ✅ `POST /agent/action/list_chats` - List conversations with filters
+- ❌ Most other endpoints require additional RBAC permissions
+
+**Data Extraction:**
+- Conversations from US-based agents
+- Message content and metadata
+- Customer information
+- Timestamps and chat duration
+
+## 🚨 Troubleshooting
+
+Common issues and solutions:
+
+1. **Authentication Errors**: Verify API credentials in `.env`
+2. **Missing Data**: Check date ranges and agent filters
+3. **Deployment Issues**: Ensure all dependencies are installed
+4. **Permission Errors**: Verify Dataiku project access
+
+For detailed troubleshooting, see [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## 📄 License
+
+MIT License - see LICENSE file for details.
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create a feature branch
+3. Make changes with tests
+4. Submit a pull request
+
+For development setup and contribution guidelines, see [docs/contributing.md](docs/contributing.md).

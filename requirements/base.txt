@@ -1,0 +1,5 @@
+# Base requirements - common across all environments
+requests>=2.32.0
+dataiku-api-client>=14.0.0
+pandas>=2.0.0
+python-dotenv>=1.0.0

@@ -1,0 +1,2 @@
+# This file ensures the data/outputs directory is tracked by git
+# The directory will be used for pipeline output files
